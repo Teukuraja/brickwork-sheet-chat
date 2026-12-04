@@ -20,7 +20,7 @@ import { startDailyBackupJob } from "./jobs/dailyBackup.js";
 
 const app = express();
 
-app.use(cors());
+app.use(cors({ exposedHeaders: ["Content-Disposition"] }));
 app.use(express.json({ limit: "2mb" }));
 
 app.get("/api/health", async (_req, res) => {

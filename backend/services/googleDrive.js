@@ -193,3 +193,19 @@ export async function streamFileFromDrive(driveFileId, res, options = {}) {
     mediaRes.data.pipe(res);
   });
 }
+
+/**
+ * Downloads a file from Google Drive directly into an in-memory Buffer.
+ */
+export async function getFileBufferFromDrive(driveFileId) {
+  const drive = createDriveClient();
+  const mediaRes = await drive.files.get(
+    {
+      fileId: driveFileId,
+      alt: "media",
+      supportsAllDrives: true,
+    },
+    { responseType: "arraybuffer" },
+  );
+  return Buffer.from(mediaRes.data);
+}

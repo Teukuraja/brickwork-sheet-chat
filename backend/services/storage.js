@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ensureFolder,
+  getFileBufferFromDrive,
   getRootFolderId,
   sanitizeDriveName,
   streamFileFromDrive,
@@ -233,4 +234,25 @@ export async function streamStoredFile(storageId, res, options = {}) {
   });
 
   return undefined;
+}
+
+export async function readStoredFileBuffer(storageId) {
+  const idStr = String(storageId || "");
+  if (!idStr.startsWith("local:")) {
+    return getFileBufferFromDrive(idStr);
+  }
+
+  const rootDir = getLocalStorageRoot();
+  const relPath = idStr.slice("local:".length);
+  const absPath = assertInsideRoot(rootDir, path.join(rootDir, ...relPath.split("/")));
+  try {
+    return await fs.readFile(absPath);
+  } catch (err) {
+    if (err.code === "ENOENT") {
+      const notFound = new Error("File lampiran lokal tidak ditemukan");
+      notFound.status = 404;
+      throw notFound;
+    }
+    throw err;
+  }
 }

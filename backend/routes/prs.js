@@ -6,6 +6,10 @@ import {
   savePrAttachment,
   streamStoredFile,
 } from "../services/storage.js";
+import {
+  generateClosingMergedPdf,
+  generatePengajuanPdf,
+} from "../services/prPdf.js";
 
 const router = Router();
 export const attachmentsRouter = Router();
@@ -184,6 +188,149 @@ router.get("/:id", async (req, res, next) => {
       closing_sources: sourcesRes.rows,
       closing_items: closingItemsRes.rows,
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+function sendPdfResponse(res, buffer, fileName) {
+  const asciiName = String(fileName).replace(/[^\x20-\x7E]|["\\]/g, "_");
+  const encodedName = encodeURIComponent(fileName);
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${asciiName}"; filename*=UTF-8''${encodedName}`,
+  );
+  res.send(buffer);
+}
+
+async function loadPrPdfContext(id, includeClosing = false) {
+  const { rows: prRows } = await query(
+    `SELECT pr.*,
+            u.full_name AS requester,
+            p.code AS project_code,
+            p.name AS project_name,
+            p.client AS project_client,
+            b.group_name AS budget_group_name,
+            b.description AS budget_description
+     FROM purchase_requests pr
+     LEFT JOIN users u ON u.id = pr.requested_by
+     JOIN projects p ON p.id = pr.project_id
+     LEFT JOIN budget_items b ON b.id = pr.budget_item_id
+     WHERE pr.id = $1`,
+    [id],
+  );
+  if (prRows.length === 0) return null;
+
+  const row = prRows[0];
+  const project = {
+    id: row.project_id,
+    code: row.project_code,
+    name: row.project_name,
+    client: row.project_client,
+  };
+  const pr = {
+    ...row,
+    requester: row.requester || "—",
+  };
+
+  const queries = [
+    query(
+      `SELECT pi.*, b.group_name AS budget_group_name, b.description AS budget_description
+       FROM pr_items pi
+       LEFT JOIN budget_items b ON b.id = pi.budget_item_id
+       WHERE pi.pr_id = $1
+       ORDER BY pi.id ASC`,
+      [id],
+    ),
+    query(
+      `SELECT a.*, u.full_name AS "actorName"
+       FROM pr_approvals a
+       LEFT JOIN users u ON u.id = a.actor
+       WHERE a.pr_id = $1
+       ORDER BY a.created_at ASC`,
+      [id],
+    ),
+  ];
+
+  if (includeClosing) {
+    queries.push(
+      query("SELECT * FROM pr_closings WHERE pr_id = $1", [id]),
+      query("SELECT * FROM pr_closing_sources WHERE pr_id = $1 ORDER BY source_date ASC NULLS LAST", [id]),
+      query(
+        `SELECT ci.*, b.group_name AS budget_group_name, b.description AS budget_description
+         FROM pr_closing_items ci
+         LEFT JOIN budget_items b ON b.id = ci.budget_item_id
+         WHERE ci.pr_id = $1
+         ORDER BY ci.spend_date ASC NULLS LAST, ci.id ASC`,
+        [id],
+      ),
+      query("SELECT * FROM pr_attachments WHERE pr_id = $1 ORDER BY created_at ASC", [id]),
+    );
+  }
+
+  const results = await Promise.all(queries);
+  const items = results[0].rows.map((i) => ({ ...i, qty: Number(i.qty), price: Number(i.price) }));
+  const approvals = results[1].rows.map((a) => ({ ...a, actorName: a.actorName || "—" }));
+
+  if (!includeClosing) {
+    return { pr, project, items, approvals };
+  }
+
+  return {
+    pr,
+    project,
+    items,
+    approvals,
+    closing: results[2].rows[0] ?? null,
+    closingSources: results[3].rows,
+    closingItems: results[4].rows,
+    attachments: results[5].rows,
+  };
+}
+
+router.get("/:id/pdf/pengajuan", async (req, res, next) => {
+  try {
+    const ctx = await loadPrPdfContext(req.params.id, false);
+    if (!ctx) {
+      return res.status(404).json({ error: "PR tidak ditemukan" });
+    }
+    const { buffer, fileName } = await generatePengajuanPdf(
+      ctx.pr,
+      ctx.project,
+      ctx.items,
+      ctx.approvals,
+    );
+    sendPdfResponse(res, buffer, fileName);
+    return undefined;
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get("/:id/pdf/closing", async (req, res, next) => {
+  try {
+    const ctx = await loadPrPdfContext(req.params.id, true);
+    if (!ctx) {
+      return res.status(404).json({ error: "PR tidak ditemukan" });
+    }
+    if (ctx.pr.status !== "Closed" || !ctx.closing) {
+      return res.status(400).json({ error: "Selesaikan closing dulu sebelum mengunduh PDF Closing" });
+    }
+    const { buffer, fileName } = await generateClosingMergedPdf(
+      ctx.pr,
+      ctx.project,
+      ctx.items,
+      ctx.closing,
+      ctx.approvals,
+      ctx.attachments,
+      {
+        closingSources: ctx.closingSources,
+        closingItems: ctx.closingItems,
+      },
+    );
+    sendPdfResponse(res, buffer, fileName);
+    return undefined;
   } catch (err) {
     return next(err);
   }

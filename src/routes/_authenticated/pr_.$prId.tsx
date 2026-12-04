@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Download, Paperclip, Plus, Printer, Share2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileCheck2, FileText, Paperclip, Plus, Printer, Share2, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { PageHeading, StatusBadge } from '@/components/app-shell';
@@ -58,6 +58,22 @@ const emptyChecklist = (): DocChecklistForm => ({
   no_receipt_statement: false,
 });
 
+function parseContentDispositionFilename(header: string | null): string | null {
+  if (!header) return null;
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // fallback to standard filename=
+    }
+  }
+  const quotedMatch = /filename="([^"]+)"/i.exec(header);
+  if (quotedMatch?.[1]) return quotedMatch[1];
+  const plainMatch = /filename=([^;]+)/i.exec(header);
+  return plainMatch?.[1]?.trim() || null;
+}
+
 function PrDetail() {
   const { prId } = Route.useParams();
   const { project } = useProject();
@@ -71,6 +87,7 @@ function PrDetail() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<AttachmentKind>('nota');
   const [closing, setClosing] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState<'pengajuan' | 'closing' | null>(null);
   const [sources, setSources] = useState<ClosingSourceForm[]>([]);
   const [closingItems, setClosingItems] = useState<ClosingItemForm[]>([]);
   const [settlement, setSettlement] = useState<Settlement>('nihil');
@@ -355,9 +372,71 @@ function PrDetail() {
     }
   };
 
+  const downloadPrPdf = async (pdfKind: 'pengajuan' | 'closing') => {
+    setDownloadingPdf(pdfKind);
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`/api/prs/${encodeURIComponent(prId)}/pdf/${pdfKind}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.status === 401 || res.status === 403) {
+        clearAuthToken();
+        toast.error('Sesi berakhir, silakan masuk kembali');
+        window.location.replace('/auth');
+        return;
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.error || 'Gagal mengunduh PDF');
+      }
+      const blob = await res.blob();
+      const fallbackName =
+        pdfKind === 'pengajuan'
+          ? `${pr.number} - Project ${project.code}.pdf`
+          : `PRP Closing ${pr.number} - Project - ${project.code}.pdf`;
+      const fileName =
+        parseContentDispositionFilename(res.headers.get('Content-Disposition')) || fallbackName;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.success(`Berhasil mengunduh ${fileName}`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Gagal membuat PDF');
+    } finally {
+      setDownloadingPdf(null);
+    }
+  };
+
   return <div className="print-area">
     <Link to="/pr" className="no-print mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft size={15} />Semua pengajuan</Link>
-    <PageHeading title={pr.title} subtitle={`${pr.number} · ${tanggal(pr.created_at)} · ${pr.requester}`} action={<div className="no-print flex flex-wrap gap-2"><Button variant="outline" asChild><a href={waHref} target="_blank" rel="noopener noreferrer"><Share2 />Bagikan ke WA</a></Button><Button variant="outline" onClick={() => { void exportSinglePr(); }}><Download />Unduh Excel PR</Button><Button variant="outline" onClick={() => window.print()}><Printer />Cetak</Button></div>} />
+    <PageHeading
+      title={pr.title}
+      subtitle={`${pr.number} · ${tanggal(pr.created_at)} · ${pr.requester}`}
+      action={
+        <div className="no-print flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <a href={waHref} target="_blank" rel="noopener noreferrer"><Share2 />Bagikan ke WA</a>
+          </Button>
+          <Button variant="outline" disabled={downloadingPdf !== null} onClick={() => { void downloadPrPdf('pengajuan'); }}>
+            <FileText />
+            {downloadingPdf === 'pengajuan' ? 'Menyiapkan PDF…' : 'PDF Pengajuan'}
+          </Button>
+          <span title={pr.status === 'Closed' ? undefined : 'Selesaikan closing dulu'}>
+            <Button variant="outline" disabled={pr.status !== 'Closed' || downloadingPdf !== null} onClick={() => { void downloadPrPdf('closing'); }}>
+              <FileCheck2 />
+              {downloadingPdf === 'closing' ? 'Menggabungkan PDF…' : 'PDF Closing + Lampiran'}
+            </Button>
+          </span>
+          <Button variant="outline" onClick={() => { void exportSinglePr(); }}><Download />Unduh Excel PR</Button>
+          <Button variant="outline" onClick={() => window.print()}><Printer />Cetak</Button>
+        </div>
+      }
+    />
 
     <ol className="mb-8 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Alur persetujuan">
       {statusFlow.map((s, i) => { const done = stepIndex >= 0 && i <= stepIndex; return <li key={s} className={`rounded-md border px-3 py-2 text-sm ${done ? 'border-primary bg-primary/5 text-foreground' : 'text-muted-foreground'}`}><span className="flex items-center gap-1.5">{done && <Check size={14} className="text-primary" />}{s}</span></li>; })}
