@@ -1,0 +1,13 @@
+# Aplikasi RAP & PR
+- [x] Tahap 1: data tersimpan, login, peran
+- [x] Tahap 2: proyek & RAP, impor Excel
+- [x] Tahap 3: pengajuan PR, alur persetujuan, lampiran
+- [x] Tahap 4: pekerja per kloter & pembayaran
+- [x] Tahap 5: ringkasan, laba perkiraan, ekspor Excel, cetak PR
+- [x] Periksa build, tes, dan tampilan
+- [x] Pesan daftar/masuk bahasa Indonesia + kirim ulang konfirmasi
+- [x] Kelola proyek (tambah, ubah, tutup)
+- [x] Dokumen TTD, bukti transfer wajib, batalkan PR, cetak dengan kolom TTD
+- [x] Arsip lengkap Excel + catatan aktivitas
+- [x] Peringatan di ringkasan
+- [x] Closing PR (PRP) seperti Excel + filter Belum/Sudah closing
